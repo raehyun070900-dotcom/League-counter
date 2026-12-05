@@ -1,0 +1,312 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Liverpool League Counter</title>
+
+<style>
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  padding: 25px 15px;
+  background: #171717;
+  color: white;
+  font-family: Arial, sans-serif;
+  text-align: center;
+}
+.container {
+  max-width: 480px;
+  margin: auto;
+  background: #242424;
+  padding: 25px;
+  border-radius: 18px;
+}
+h1 { color: #e31b36; font-size: 27px; }
+.subtitle { color: #aaa; margin-bottom: 25px; }
+.card {
+  background: #333;
+  border-radius: 12px;
+  padding: 15px;
+  margin: 12px 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.grade { font-size: 24px; font-weight: bold; width: 40px; }
+.count { font-size: 25px; font-weight: bold; }
+button {
+  border: none;
+  border-radius: 9px;
+  padding: 12px 17px;
+  font-size: 15px;
+  font-weight: bold;
+  cursor: pointer;
+}
+.add { background: #d71938; color: white; }
+button:disabled { background: #666; color: #aaa; cursor: not-allowed; }
+.total {
+  background: #471b25;
+  padding: 20px;
+  border-radius: 12px;
+  margin-top: 20px;
+}
+.total strong { font-size: 34px; color: #ff526b; }
+.status { color: #aaa; font-size: 13px; margin: 15px; }
+.admin {
+  border-top: 1px solid #555;
+  margin-top: 25px;
+  padding-top: 20px;
+}
+input {
+  width: 100%;
+  padding: 12px;
+  margin: 6px 0;
+  border-radius: 8px;
+  border: 1px solid #666;
+  background: #333;
+  color: white;
+}
+.admin button { margin: 5px; }
+.undo { background: #e0a52c; color: black; }
+.reset { background: #777; color: white; }
+.login { background: #eee; color: #222; width: 100%; }
+.hidden { display: none; }
+</style>
+</head>
+
+<body>
+<div class="container">
+
+<h1>🔴 LIVERPOOL</h1>
+<div class="subtitle">LEAGUE MATCH COUNTER</div>
+
+<div id="connection" class="status">연결 중...</div>
+
+<div class="card">
+  <span class="grade">S</span>
+  <span class="count" id="S">0 / 12</span>
+  <button class="add" id="addS" onclick="addMatch('S')">+1</button>
+</div>
+
+<div class="card">
+  <span class="grade">A</span>
+  <span class="count" id="A">0 / 12</span>
+  <button class="add" id="addA" onclick="addMatch('A')">+1</button>
+</div>
+
+<div class="card">
+  <span class="grade">B</span>
+  <span class="count" id="B">0</span>
+  <button class="add" id="addB" onclick="addMatch('B')">+1</button>
+</div>
+
+<div class="card">
+  <span class="grade">C</span>
+  <span class="count" id="C">0</span>
+  <button class="add" id="addC" onclick="addMatch('C')">+1</button>
+</div>
+
+<div class="total">
+  <div>TOTAL MATCHES</div>
+  <strong id="total">0</strong>
+  <div>/ 30</div>
+</div>
+
+<div class="status" id="limitMessage">경기 기록을 기다리는 중</div>
+
+<div class="admin">
+  <h3>🔐 ADMINISTRATOR</h3>
+
+  <div id="loginArea">
+    <input id="email" type="email" placeholder="관리자 이메일">
+    <input id="password" type="password" placeholder="관리자 비밀번호">
+    <button class="login" onclick="adminLogin()">관리자 로그인</button>
+  </div>
+
+  <div id="adminArea" class="hidden">
+    <p>관리자 로그인 완료</p>
+    <button class="undo" onclick="undoMatch()">↩ 실행 취소</button>
+    <button class="reset" onclick="resetMatches()">전체 초기화</button>
+    <button onclick="adminLogout()">로그아웃</button>
+  </div>
+</div>
+
+</div>
+
+<script type="module">
+import { initializeApp } from
+"https://www.gstatic.com/firebasejs/10.12.5/firebase-app.js";
+
+import {
+  getAuth, signInAnonymously, signInWithEmailAndPassword,
+  signOut, onAuthStateChanged
+} from
+"https://www.gstatic.com/firebasejs/10.12.5/firebase-auth.js";
+
+import {
+  getDatabase, ref, onValue, runTransaction
+} from
+"https://www.gstatic.com/firebasejs/10.12.5/firebase-database.js";
+
+// Firebase 콘솔의 실제 설정값을 입력해야 합니다.
+const firebaseConfig = {
+  apiKey: "AIzaSyAVZadwRZavnJCbashgk37wqIHBXBRXwfU",
+  authDomain: "league-4d658.firebaseapp.com",
+  databaseURL: "https://league-4d658-default-rtdb.firebaseio.com",
+  projectId: "league-4d658",
+  appId: "1:850280233051:web:627ad74bde30da41b0277e"
+};
+
+// 관리자 UID
+const ADMIN_UID = "0EC0hw104zMLuJ6kNLGEbmn3idS2";
+
+const app = initializeApp(firebaseConfig);
+const auth = getAuth(app);
+const db = getDatabase(app);
+
+const countsRef = ref(db, "league/counts");
+
+let currentUser = null;
+let counts = null;
+
+const zeroCounts = () => ({
+  S: 0, A: 0, B: 0, C: 0,
+  total: 0, lastAction: ""
+});
+
+function isAdmin() {
+  return currentUser?.uid === ADMIN_UID;
+}
+
+function updateScreen(data) {
+  counts = data;
+
+  ["S", "A", "B", "C"].forEach(grade => {
+    document.getElementById(grade).textContent =
+      grade === "S" || grade === "A"
+        ? `${data[grade]} / 12`
+        : data[grade];
+
+    const limitReached =
+      data.total >= 30 ||
+      ((grade === "S" || grade === "A") && data[grade] >= 12);
+
+    document.getElementById("add" + grade).disabled = limitReached;
+  });
+
+  document.getElementById("total").textContent = data.total;
+
+  document.getElementById("limitMessage").textContent =
+    data.total >= 30 ? "전체 경기 한도에 도달했습니다." :
+    "남은 경기: " + (30 - data.total);
+
+  document.getElementById("adminArea").classList.toggle("hidden", !isAdmin());
+  document.getElementById("loginArea").classList.toggle("hidden", isAdmin());
+}
+
+onAuthStateChanged(auth, async user => {
+  currentUser = user;
+
+  if (!user) {
+    try {
+      await signInAnonymously(auth);
+    } catch (error) {
+      document.getElementById("connection").textContent =
+        "로그인 오류: " + error.message;
+    }
+    return;
+  }
+
+  document.getElementById("connection").textContent =
+    "🟢 실시간 연결됨";
+
+  try {
+    await runTransaction(countsRef, current => {
+      return current || zeroCounts();
+    });
+
+    onValue(countsRef, snapshot => {
+      if (snapshot.exists()) updateScreen(snapshot.val());
+    }, error => {
+      document.getElementById("connection").textContent =
+        "데이터 오류: " + error.message;
+    });
+  } catch (error) {
+    document.getElementById("connection").textContent =
+      "연결 오류: " + error.message;
+  }
+});
+
+window.addMatch = async function(grade) {
+  if (!currentUser || !counts) return;
+
+  try {
+    const result = await runTransaction(countsRef, current => {
+      if (!current || current.total >= 30) return;
+
+      if ((grade === "S" || grade === "A") &&
+          current[grade] >= 12) return;
+
+      return {
+        ...current,
+        [grade]: current[grade] + 1,
+        total: current.total + 1,
+        lastAction: grade
+      };
+    });
+
+    if (!result.committed) {
+      alert("경기 제한에 도달했거나 입력에 실패했습니다.");
+    }
+  } catch (error) {
+    alert("경기 추가 실패: " + error.message);
+  }
+};
+
+window.adminLogin = async function() {
+  const email = document.getElementById("email").value;
+  const password = document.getElementById("password").value;
+
+  try {
+    await signInWithEmailAndPassword(auth, email, password);
+    alert("관리자 로그인 성공!");
+  } catch (error) {
+    alert("로그인 실패: " + error.message);
+  }
+};
+
+window.adminLogout = async function() {
+  await signOut(auth);
+};
+
+window.undoMatch = async function() {
+  if (!isAdmin()) return alert("관리자만 사용할 수 있습니다.");
+
+  const result = await runTransaction(countsRef, current => {
+    if (!current || !current.lastAction || current.total <= 0) return;
+
+    const grade = current.lastAction;
+
+    return {
+      ...current,
+      [grade]: current[grade] - 1,
+      total: current.total - 1,
+      lastAction: ""
+    };
+  });
+
+  if (!result.committed) alert("취소할 기록이 없습니다.");
+};
+
+window.resetMatches = async function() {
+  if (!isAdmin()) return alert("관리자만 사용할 수 있습니다.");
+
+  if (!confirm("모든 경기 기록을 초기화할까요?")) return;
+
+  await runTransaction(countsRef, () => zeroCounts());
+  alert("전체 초기화 완료!");
+};
+</script>
+</body>
+</html>
